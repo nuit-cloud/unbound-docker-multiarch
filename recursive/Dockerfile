@@ -1,4 +1,4 @@
-# The 1.24.2 image from this repository with four changes, so it resolves recursively the way Unbound behind a
+# The 1.24.2 image from this repository with five changes, so it resolves recursively the way Unbound behind a
 # Pi-hole does and answers the platform's own service names:
 #   1. no forward-zone — recursion from the root servers instead of forwarding to Cloudflare over TLS;
 #   2. use-caps-for-id: no — the base image turns 0x20 case randomisation on, and a number of authoritative servers
@@ -15,6 +15,11 @@
 #      upstream" (nuit-cloud/nuit-cloud#226). 150 adds ~140 file descriptors to the ~8,200 the base already needs per
 #      thread (outgoing-range: 8192), which Unbound raises its own limit to cover, and ~65 KB of buffer each. The
 #      idle timeout (tcp-idle-timeout, 30 s) is left as it is.
+#   5. stub zones from UNBOUND_STUB_ZONES (nuit-cloud/nuit-cloud#245) — the start is /stub-zones.sh, which renders
+#      stub-zones.conf from the variable at every start and then runs /unbound.sh, and the generated unbound.conf
+#      includes that file. "zone=addr[,addr...][;zone=...]", e.g. "ops.nuitcloud.com=10.20.0.3,10.20.0.35", gives each
+#      zone a stub-zone (its servers are authoritative-only, so Unbound recurses itself) with private-domain and
+#      domain-insecure; see stub-zones.sh. Without the variable the file has no zones and the image behaves as before.
 # Everything else (access control: loopback and private ranges only, DNSSEC validation, hardening) is the base image.
 #
 # The base is pinned by digest so this image is reproducible; move it deliberately when a new base is published.
@@ -30,3 +35,11 @@ RUN sed -i '/^    private-address: 169\.254\.0\.0\/16$/a\    private-domain: "se
     && grep -q '^    private-domain: "services.nuitcloud.com"$' /unbound.sh
 # Same for the incoming TCP connections, and fail the build if the line is not found.
 RUN sed -i 's/^    incoming-num-tcp: 10$/    incoming-num-tcp: 150/' /unbound.sh && grep -q '^    incoming-num-tcp: 150$' /unbound.sh
+# Stub zones: the wrapper, the file it renders (shipped empty so the include always resolves), and the include, right
+# after forward-records.conf's at the end of the server clause, so only remote-control: follows it. Fail the build if
+# the include line is not added.
+COPY --chmod=0755 stub-zones.sh /stub-zones.sh
+COPY stub-zones.conf /opt/unbound/etc/unbound/stub-zones.conf
+RUN sed -i '\#^    include: /opt/unbound/etc/unbound/forward-records.conf$#a\    include: /opt/unbound/etc/unbound/stub-zones.conf' /unbound.sh \
+    && grep -q '^    include: /opt/unbound/etc/unbound/stub-zones.conf$' /unbound.sh
+CMD ["/stub-zones.sh"]

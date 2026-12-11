@@ -1,7 +1,8 @@
 name: Recursive image
 
-# Builds ./recursive (the 1.24.2 image resolving recursively: no Cloudflare forwarding, 0x20 case randomisation off) and publishes it as tags of the same package:
-# `recursive` (moves) and `recursive-<short sha>` (immutable — deploy this one, or its digest).
+# Builds ./recursive (the 1.24.2 image resolving recursively: no Cloudflare forwarding, 0x20 case randomisation off, stub zones from UNBOUND_STUB_ZONES),
+# tests it (recursive/test.sh: the stub-zone render cases, unbound-checkconf, and an end-to-end lookup through a stub zone), and only then publishes it as tags of
+# the same package: `recursive` (moves) and `recursive-<short sha>` (immutable — deploy this one, or its digest).
 on:
   push:
     branches: [ "main" ]
@@ -23,6 +24,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build for the tests
+        uses: docker/build-push-action@v5
+        with:
+          context: ./recursive
+          load: true
+          tags: unbound-recursive:test
+      - name: Test
+        run: |
+          command -v dig >/dev/null || { sudo apt-get update && sudo apt-get install -y dnsutils; }
+          recursive/test.sh unbound-recursive:test
       - id: names
         run: |
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
